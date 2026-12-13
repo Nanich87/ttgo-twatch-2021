@@ -1,6 +1,7 @@
 #include "hw.h"
 
 #include <Wire.h>
+#include <driver/gpio.h>
 
 #include "board.h"
 
@@ -12,6 +13,9 @@ static const uint16_t kBatTable[11] = {3000, 3450, 3680, 3740, 3770, 3790, 3820,
 void power_init() {
     pinMode(PIN_PWR_ON, OUTPUT);
     digitalWrite(PIN_PWR_ON, HIGH);
+    // Latch the pin, so it stays HIGH during light sleep too. If it drops,
+    // the watch switches itself off when running on the battery.
+    gpio_hold_en((gpio_num_t)PIN_PWR_ON);
     pinMode(PIN_CHARGING, INPUT_PULLUP);
     pinMode(PIN_BAT_ADC, INPUT);
     analogSetPinAttenuation(PIN_BAT_ADC, ADC_11db);
