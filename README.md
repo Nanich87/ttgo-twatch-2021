@@ -79,3 +79,7 @@ include/compass.h   QMC5883L compass with calibration
 src/compass.cpp
 src/main.cpp        faces, stopwatch, timer, alarm, time sync, sleep
 ```
+
+## License
+
+[MIT](LICENSE). Libraries: [LovyanGFX](https://github.com/lovyan03/LovyanGFX) (FreeBSD license), [SensorLib](https://github.com/lewisxhe/SensorLib) (MIT).
