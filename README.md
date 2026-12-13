@@ -4,16 +4,32 @@ Firmware for the LilyGO T-Watch 2021 (ESP32-PICO-D4, round 240×240 GC9A01).
 
 ## What it does
 
-- Three faces: analog, digital (with a battery ring) and an info screen (board revision, battery mV, time source, free RAM).
-- Time from the PCF8563 RTC. With Wi-Fi configured it syncs over NTP at boot and writes the result back to the RTC. If the RTC lost power and there is no Wi-Fi, it starts from the firmware build time.
-- Time zone: Bulgaria (EET/EEST). Change `kTimeZone` in `src/main.cpp` for another zone.
-- The screen turns off after 15 s of inactivity and the ESP32 goes into light sleep. Any button or a touch wakes it.
+Faces, in order (BTN 2 or a tap on a watch face moves to the next one):
 
-| Control | Action |
+| Face | Use |
 |---|---|
-| Tap the screen / BTN_2 | Next face |
-| BTN_3 | Brightness (4 levels) |
-| BTN_1 (GPIO0) | Screen off now |
+| Analog, digital | Time, date, battery |
+| Steps | Steps today (BMA423 step counter), distance, ring towards a 10 000 goal; new count at midnight, kept over restarts |
+| Stopwatch | Tap: start/stop. BTN 3: reset when stopped |
+| Timer | BTN 3: 1-60 min. Tap: start/pause. Wakes the watch and buzzes when done |
+| Alarm | Tap hours (+1 h) or minutes (+5 min). BTN 3: on/off. Daily, PCF8563 RTC alarm, wakes the watch |
+| Compass | QMC5883L. BTN 3: calibrate (turn the watch for 20 s). Hold it flat |
+| Info | Board, battery, time source, accelerometer, free memory |
+
+- Time from the PCF8563 RTC; NTP sync at boot if Wi-Fi is set in `include/secrets.h`. Time zone: Bulgaria (`kTimeZone` in `src/main.cpp`).
+- The screen turns off after 15 s and the ESP32 goes into light sleep. It wakes on a button, a touch, a double tap, or when you raise the wrist to look at it (any movement wakes the CPU with the screen off; the screen turns on only if it faces up).
+- The 16-bit frame buffer is in the 2 MB PSRAM of the ESP32-PICO-V3-02.
+
+| Button | Position | Action |
+|---|---|---|
+| Power/reset | top left | Hardware: restarts the watch (POWERON_RESET), not readable by the firmware |
+| BTN 2 | top right | Next face |
+| BTN 1 | bottom left | Screen off now |
+| BTN 3 | bottom right | Brightness; on the stopwatch, timer, alarm and compass faces see above |
+
+Measured on this watch (V1.1): the BMA423 sits upside down (axis remap `BOTTOM_LAYER_BOTTOM_RIGHT_CORNER`), the QMC5883L has 12 o'clock along -Y and 3 o'clock along +X. I2C: 0x0D QMC5883L, 0x15 CST816S, 0x18 BMA423, 0x51 PCF8563.
+
+Not done yet: Bluetooth LE time sync and notifications (planned: Gadgetbridge, Bangle.js protocol; check first whether BLE works together with light sleep).
 
 ## Setup
 
@@ -56,6 +72,10 @@ The revision is printed on the PCB silkscreen. V1 and V1.1 differ only in the BT
 include/board.h     pin map (V1 / V1.1)
 include/display.h   LovyanGFX config for the GC9A01 panel
 include/hw.h        power, battery, motor, buttons, touch, RTC
-src/hw.cpp
-src/main.cpp        watch faces, time sync, sleep
+src/hw.cpp          (+ RTC alarm)
+include/motion.h    BMA423: steps, wrist tilt, double tap, raise to wake
+src/motion.cpp
+include/compass.h   QMC5883L compass with calibration
+src/compass.cpp
+src/main.cpp        faces, stopwatch, timer, alarm, time sync, sleep
 ```
