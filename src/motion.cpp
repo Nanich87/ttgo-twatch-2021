@@ -6,7 +6,15 @@
 
 #include "board.h"
 
-static SensorBMA423 accel;
+// Adds latched interrupts, which SensorLib doesn't expose
+class WatchBMA423 : public SensorBMA423 {
+  public:
+    bool setLatchedInterrupts() {
+        return bma4_set_interrupt_mode(BMA4_LATCH_MODE, dev.get()) == 0;
+    }
+};
+
+static WatchBMA423 accel;
 static Preferences prefs;
 static bool motion_ok = false;
 
@@ -59,8 +67,16 @@ bool motion_init() {
                                 true,   // output enable
                                 false); // input disable
 
+    // Keep the pin low until the event is read. A short pulse is missed while
+    // the ESP32 is in light sleep, so a wrist tilt would not wake the watch.
+    accel.setLatchedInterrupts();
+
     accel.enableStepCounter(true, 1, true);
     accel.enableTiltDetector(true, true, InterruptPinMap::PIN1);
+    // Any movement wakes the ESP32 with the screen still off; it then checks
+    // whether the watch was raised to look at it. Defaults: 83 mg for 100 ms.
+    SensorBMA423::MotionAxesConfig axes;
+    accel.enableAnyMotionDetection(axes, true, true, InterruptPinMap::PIN1);
     accel.selectTapType(TapType::DOUBLE_TAP);
     accel.enableTapDetector(true, true, InterruptPinMap::PIN1);
     accel.getInterruptStatus();
@@ -115,6 +131,9 @@ uint8_t motion_poll() {
     if (status & BMA423_WAKEUP_INT) {
         events |= MOTION_DOUBLE_TAP;
     }
+    if (status & BMA423_ANY_NO_MOTION_INT) {
+        events |= MOTION_ANY;
+    }
     return events;
 }
 
@@ -130,4 +149,16 @@ bool motion_read_g(float &x, float &y, float &z) {
     y = data.mps2.y / 9.80665f;
     z = data.mps2.z / 9.80665f;
     return true;
+}
+
+bool motion_face_up() {
+    float x = 0;
+    float y = 0;
+    float z = 0;
+    if (!motion_read_g(x, y, z)) {
+        return false;
+    }
+    // The chip's Z axis points into the watch: -1 g with the display facing up.
+    // -0.6 g allows the display to lean up to about 50 degrees.
+    return z <= -0.6f;
 }

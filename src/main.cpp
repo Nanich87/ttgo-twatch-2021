@@ -344,6 +344,45 @@ static void update_battery(bool force = false) {
 
 // ================================ Sleep =======================================
 
+// Watches the accelerometer for a moment after the arm moved: true if the
+// display turns up towards the face and stays there.
+static bool wrist_raised() {
+    uint8_t face_up_count = 0;
+    for (int i = 0; i < 16; i++) {
+        delay(50);
+        if (motion_face_up()) {
+            face_up_count++;
+            if (face_up_count >= 3) {
+                return true;
+            }
+        }
+        else {
+            face_up_count = 0;
+        }
+    }
+    return false;
+}
+
+// Called after a GPIO wake-up from light sleep. GPIO32 is shared by touch,
+// the RTC and the accelerometer, so find out what it was.
+static bool should_wake_screen() {
+    if (digitalRead(PIN_BTN_1) == LOW || digitalRead(PIN_BTN_2) == LOW || digitalRead(PIN_BTN_3) == LOW) {
+        return true;
+    }
+    uint8_t events = motion_poll();
+    if (events & (MOTION_TILT | MOTION_DOUBLE_TAP)) {
+        return true;
+    }
+    if (events & MOTION_ANY) {
+        bool raised = wrist_raised();
+        // Clear events from the check itself, so the line is released before sleeping
+        motion_poll();
+        return raised;
+    }
+    // Touch or RTC
+    return true;
+}
+
 static void sleep_until_wake() {
 #if USE_LIGHT_SLEEP
     log_i("Screen off, light sleep");
@@ -357,17 +396,23 @@ static void sleep_until_wake() {
     for (auto p : pins) {
         gpio_wakeup_enable(p, GPIO_INTR_LOW_LEVEL);
     }
+    // Release the accelerometer's latched interrupt line first, or the
+    // watch would wake up again at once
+    motion_poll();
     esp_sleep_enable_gpio_wakeup();
     // Wake up once a minute anyway to keep the battery reading fresh.
     esp_sleep_enable_timer_wakeup(60ULL * 1000000ULL);
 
     while (true) {
         esp_light_sleep_start();
-        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+        if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
+            // Timer wake-up: start a new step count at midnight even while asleep
+            motion_tick(time(nullptr));
+            continue;
+        }
+        if (should_wake_screen()) {
             break;
         }
-        // Timer wake-up: start a new step count at midnight even while asleep
-        motion_tick(time(nullptr));
     }
 
     for (auto p : pins) {
@@ -505,8 +550,8 @@ void loop() {
     if (millis() - last_motion >= 250) {
         last_motion = millis();
         uint8_t events = motion_poll();
-        // A gesture while the screen is on keeps it on
-        if (events != MOTION_NONE) {
+        // A gesture while the screen is on keeps it on; plain movement doesn't
+        if (events & (MOTION_TILT | MOTION_DOUBLE_TAP)) {
             last_activity = millis();
         }
         motion_tick(time(nullptr));
