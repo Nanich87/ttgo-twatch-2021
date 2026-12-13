@@ -1,0 +1,31 @@
+# Readable layout: braces on every if/for/while, one statement per line,
+# nothing squeezed onto a single line, "else" on its own line after "}".
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 110
+InsertBraces: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+IndentCaseLabels: true
+AllowShortLambdasOnASingleLine: Empty
+AllowShortEnumsOnASingleLine: false
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: false
+  AfterClass: false
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterFunction: false
+  AfterStruct: false
+  BeforeElse: true
+  BeforeWhile: true
+  SplitEmptyFunction: true
+SeparateDefinitionBlocks: Always
+PointerAlignment: Right
+AlignTrailingComments: true
+SpacesBeforeTrailingComments: 2
+SortIncludes: Never
+ReflowComments: false

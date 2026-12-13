@@ -4,8 +4,8 @@
 
 // ---- Power / battery ------------------------------------------------------
 void power_init();
-uint16_t battery_mv();       // averaged battery voltage in millivolts
-uint8_t battery_percent();   // 0..100, from the LilyGO discharge table
+uint16_t battery_mv();      // averaged battery voltage in millivolts
+uint8_t battery_percent();  // 0..100, from the LilyGO discharge table
 bool battery_charging();
 
 // ---- Vibration motor -------------------------------------------------------
@@ -14,21 +14,28 @@ void motor_buzz(uint16_t ms);  // non-blocking
 void motor_loop();
 
 // ---- Buttons ---------------------------------------------------------------
-enum ButtonId : uint8_t { BTN_NONE = 0, BTN_1, BTN_2, BTN_3 };
+enum ButtonId : uint8_t {
+    BTN_NONE = 0,
+    BTN_1,
+    BTN_2,
+    BTN_3
+};
+
 void buttons_init();
 ButtonId buttons_poll();  // returns a button on its press edge (debounced)
 
 // ---- Touch (CST816S) -------------------------------------------------------
 struct TouchPoint {
-  bool down;
-  int16_t x, y;
-  uint8_t gesture;
+    bool down;
+    int16_t x, y;
+    uint8_t gesture;
 };
+
 bool touch_init();
 bool touch_read(TouchPoint &tp);
 
 // ---- RTC (PCF8563), stores UTC ---------------------------------------------
 bool rtc_init();
-bool rtc_valid();             // false if the oscillator stopped (lost power)
+bool rtc_valid();  // false if the oscillator stopped (lost power)
 bool rtc_read(time_t &utc);
 bool rtc_write(time_t utc);

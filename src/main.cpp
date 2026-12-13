@@ -29,12 +29,12 @@ static const uint8_t kBrightness[] = {40, 100, 170, 255};
 // ---- Colors ------------------------------------------------------------------
 static const uint16_t C_BG = 0x0000;
 static const uint16_t C_TEXT = 0xFFFF;
-static const uint16_t C_DIM = 0x7BEF;      // grey
-static const uint16_t C_TICK = 0x4208;     // dark grey
-static const uint16_t C_ACCENT = 0xFD20;   // orange
-static const uint16_t C_SECOND = 0xF8A2;   // red
-static const uint16_t C_OK = 0x37E6;       // green
-static const uint16_t C_WARN = 0xFFE0;     // yellow
+static const uint16_t C_DIM = 0x7BEF;     // grey
+static const uint16_t C_TICK = 0x4208;    // dark grey
+static const uint16_t C_ACCENT = 0xFD20;  // orange
+static const uint16_t C_SECOND = 0xF8A2;  // red
+static const uint16_t C_OK = 0x37E6;      // green
+static const uint16_t C_WARN = 0xFFE0;    // yellow
 
 static const char *kWeekday[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
 static const char *kMonth[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -43,7 +43,13 @@ static const char *kMonth[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
 static LGFX lcd;
 static LGFX_Sprite canvas(&lcd);
 
-enum Face : uint8_t { FACE_ANALOG = 0, FACE_DIGITAL, FACE_INFO, FACE_COUNT };
+enum Face : uint8_t {
+    FACE_ANALOG = 0,
+    FACE_DIGITAL,
+    FACE_INFO,
+    FACE_COUNT
+};
+
 static Face face = FACE_ANALOG;
 static uint8_t brightness_idx = 1;
 static uint32_t last_activity = 0;
@@ -59,350 +65,379 @@ static uint32_t battery_updated = 0;
 // ================================ Time ========================================
 
 static void set_system_time(time_t utc) {
-  struct timeval tv = {.tv_sec = utc, .tv_usec = 0};
-  settimeofday(&tv, nullptr);
+    struct timeval tv = {.tv_sec = utc, .tv_usec = 0};
+    settimeofday(&tv, nullptr);
 }
 
 // Compile time of this firmware (local time of the build machine): a usable
 // fallback when the RTC lost power and there is no Wi-Fi.
 static time_t build_time() {
-  static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-  char mon[4] = {0};
-  struct tm t = {};
-  sscanf(__DATE__, "%3s %d %d", mon, &t.tm_mday, &t.tm_year);
-  sscanf(__TIME__, "%d:%d:%d", &t.tm_hour, &t.tm_min, &t.tm_sec);
-  t.tm_mon = (strstr(months, mon) - months) / 3;
-  t.tm_year -= 1900;
-  t.tm_isdst = -1;
-  return mktime(&t);  // uses TZ
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4] = {0};
+    struct tm t = {};
+    sscanf(__DATE__, "%3s %d %d", mon, &t.tm_mday, &t.tm_year);
+    sscanf(__TIME__, "%d:%d:%d", &t.tm_hour, &t.tm_min, &t.tm_sec);
+    t.tm_mon = (strstr(months, mon) - months) / 3;
+    t.tm_year -= 1900;
+    t.tm_isdst = -1;
+    return mktime(&t);  // uses TZ
 }
 
 static bool ntp_sync() {
-  if (strlen(WIFI_SSID) == 0) return false;
-  log_i("Connecting to Wi-Fi '%s'", WIFI_SSID);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000) delay(200);
-  bool ok = false;
-  if (WiFi.status() == WL_CONNECTED) {
-    configTzTime(kTimeZone, "pool.ntp.org", "time.google.com");
-    t0 = millis();
-    while (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED && millis() - t0 < 10000)
-      delay(100);
-    ok = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
-    if (ok) {
-      rtc_write(time(nullptr));
-      log_i("NTP sync ok, RTC updated");
-    } else {
-      log_w("NTP sync timed out");
+    if (strlen(WIFI_SSID) == 0) {
+        return false;
     }
-  } else {
-    log_w("Wi-Fi connect failed");
-  }
-  esp_sntp_stop();
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-  return ok;
+    log_i("Connecting to Wi-Fi '%s'", WIFI_SSID);
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000) {
+        delay(200);
+    }
+    bool ok = false;
+    if (WiFi.status() == WL_CONNECTED) {
+        configTzTime(kTimeZone, "pool.ntp.org", "time.google.com");
+        t0 = millis();
+        while (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED && millis() - t0 < 10000) {
+            delay(100);
+        }
+        ok = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
+        if (ok) {
+            rtc_write(time(nullptr));
+            log_i("NTP sync ok, RTC updated");
+        }
+        else {
+            log_w("NTP sync timed out");
+        }
+    }
+    else {
+        log_w("Wi-Fi connect failed");
+    }
+    esp_sntp_stop();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    return ok;
 }
 
 static void time_init() {
-  setenv("TZ", kTimeZone, 1);
-  tzset();
-  time_t utc;
-  if (rtc_valid() && rtc_read(utc) && utc > 1700000000) {
-    set_system_time(utc);
-    time_ok = true;
-    log_i("Time from RTC");
-  } else {
-    set_system_time(build_time());
-    rtc_write(time(nullptr));
-    log_w("RTC invalid, using firmware build time");
-  }
+    setenv("TZ", kTimeZone, 1);
+    tzset();
+    time_t utc;
+    if (rtc_valid() && rtc_read(utc) && utc > 1700000000) {
+        set_system_time(utc);
+        time_ok = true;
+        log_i("Time from RTC");
+    }
+    else {
+        set_system_time(build_time());
+        rtc_write(time(nullptr));
+        log_w("RTC invalid, using firmware build time");
+    }
 }
 
 // ================================ Drawing =====================================
 
 static void polar(float deg, float r, int &x, int &y) {
-  float a = (deg - 90.0f) * DEG_TO_RAD;
-  x = 120 + (int)lroundf(cosf(a) * r);
-  y = 120 + (int)lroundf(sinf(a) * r);
+    float a = (deg - 90.0f) * DEG_TO_RAD;
+    x = 120 + (int)lroundf(cosf(a) * r);
+    y = 120 + (int)lroundf(sinf(a) * r);
 }
 
 static void hand(float deg, float len, float tail, float width, uint16_t color) {
-  int x0, y0, x1, y1;
-  polar(deg + 180.0f, tail, x0, y0);
-  polar(deg, len, x1, y1);
-  canvas.drawWideLine(x0, y0, x1, y1, width, color);
+    int x0, y0, x1, y1;
+    polar(deg + 180.0f, tail, x0, y0);
+    polar(deg, len, x1, y1);
+    canvas.drawWideLine(x0, y0, x1, y1, width, color);
 }
 
 static void draw_battery_text(int y) {
-  char buf[16];
-  snprintf(buf, sizeof(buf), charging ? "+%u%%" : "%u%%", battery_pct);
-  uint16_t col = charging ? C_OK : (battery_pct <= 15 ? C_SECOND : C_DIM);
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextDatum(middle_center);
-  canvas.setTextColor(col);
-  canvas.drawString(buf, 120, y);
+    char buf[16];
+    snprintf(buf, sizeof(buf), charging ? "+%u%%" : "%u%%", battery_pct);
+    uint16_t col = charging ? C_OK : (battery_pct <= 15 ? C_SECOND : C_DIM);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(col);
+    canvas.drawString(buf, 120, y);
 }
 
 static void draw_analog(const struct tm &t) {
-  for (int i = 0; i < 60; i++) {
-    int x0, y0, x1, y1;
-    bool hour_mark = i % 5 == 0;
-    polar(i * 6.0f, 118, x0, y0);
-    polar(i * 6.0f, hour_mark ? 104 : 112, x1, y1);
-    canvas.drawWideLine(x0, y0, x1, y1, hour_mark ? 2.0f : 0.8f,
-                        i == 0 ? C_ACCENT : (hour_mark ? C_TEXT : C_TICK));
-  }
+    for (int i = 0; i < 60; i++) {
+        int x0, y0, x1, y1;
+        bool hour_mark = i % 5 == 0;
+        polar(i * 6.0f, 118, x0, y0);
+        polar(i * 6.0f, hour_mark ? 104 : 112, x1, y1);
+        canvas.drawWideLine(x0, y0, x1, y1, hour_mark ? 2.0f : 0.8f,
+                            i == 0 ? C_ACCENT : (hour_mark ? C_TEXT : C_TICK));
+    }
 
-  canvas.setFont(&fonts::Font4);
-  canvas.setTextDatum(middle_center);
-  canvas.setTextColor(C_DIM);
-  canvas.drawString("12", 120, 30);
-  canvas.drawString("3", 210, 120);
-  canvas.drawString("6", 120, 210);
-  canvas.drawString("9", 30, 120);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString("12", 120, 30);
+    canvas.drawString("3", 210, 120);
+    canvas.drawString("6", 120, 210);
+    canvas.drawString("9", 30, 120);
 
-  char buf[16];
-  snprintf(buf, sizeof(buf), "%s %d", kWeekday[t.tm_wday], t.tm_mday);
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextColor(C_ACCENT);
-  canvas.drawString(buf, 120, 72);
-  draw_battery_text(168);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%s %d", kWeekday[t.tm_wday], t.tm_mday);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString(buf, 120, 72);
+    draw_battery_text(168);
 
-  float sec = t.tm_sec;
-  float min = t.tm_min + sec / 60.0f;
-  float hr = (t.tm_hour % 12) + min / 60.0f;
-  hand(hr * 30.0f, 56, 12, 4.0f, C_TEXT);
-  hand(min * 6.0f, 86, 14, 2.6f, C_TEXT);
-  hand(sec * 6.0f, 96, 20, 1.0f, C_SECOND);
-  canvas.fillSmoothCircle(120, 120, 5, C_SECOND);
-  canvas.fillSmoothCircle(120, 120, 2, C_BG);
+    float sec = t.tm_sec;
+    float min = t.tm_min + sec / 60.0f;
+    float hr = (t.tm_hour % 12) + min / 60.0f;
+    hand(hr * 30.0f, 56, 12, 4.0f, C_TEXT);
+    hand(min * 6.0f, 86, 14, 2.6f, C_TEXT);
+    hand(sec * 6.0f, 96, 20, 1.0f, C_SECOND);
+    canvas.fillSmoothCircle(120, 120, 5, C_SECOND);
+    canvas.fillSmoothCircle(120, 120, 2, C_BG);
 }
 
 static void draw_digital(const struct tm &t) {
-  // Battery ring: 270 degrees, gap at the bottom
-  float span = 270.0f * battery_pct / 100.0f;
-  canvas.fillArc(120, 120, 112, 117, 135, 405, C_TICK);
-  if (span > 0)
-    canvas.fillArc(120, 120, 112, 117, 135, 135 + span,
-                   charging ? C_OK : (battery_pct <= 15 ? C_SECOND : C_ACCENT));
+    // Battery ring: 270 degrees, gap at the bottom
+    float span = 270.0f * battery_pct / 100.0f;
+    canvas.fillArc(120, 120, 112, 117, 135, 405, C_TICK);
+    if (span > 0) {
+        canvas.fillArc(120, 120, 112, 117, 135, 135 + span,
+                       charging ? C_OK : (battery_pct <= 15 ? C_SECOND : C_ACCENT));
+    }
 
-  char buf[24];
-  snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-  canvas.setFont(&fonts::Font7);
-  canvas.setTextDatum(middle_center);
-  canvas.setTextColor(C_TEXT);
-  canvas.drawString(buf, 120, 108);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+    canvas.setFont(&fonts::Font7);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(buf, 120, 108);
 
-  snprintf(buf, sizeof(buf), "%02d", t.tm_sec);
-  canvas.setFont(&fonts::Font4);
-  canvas.setTextColor(C_ACCENT);
-  canvas.drawString(buf, 120, 158);
+    snprintf(buf, sizeof(buf), "%02d", t.tm_sec);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString(buf, 120, 158);
 
-  snprintf(buf, sizeof(buf), "%s %d %s", kWeekday[t.tm_wday], t.tm_mday, kMonth[t.tm_mon]);
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextColor(C_DIM);
-  canvas.drawString(buf, 120, 58);
-  draw_battery_text(190);
+    snprintf(buf, sizeof(buf), "%s %d %s", kWeekday[t.tm_wday], t.tm_mday, kMonth[t.tm_mon]);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString(buf, 120, 58);
+    draw_battery_text(190);
 }
 
 static void draw_info(const struct tm &t) {
-  char buf[40];
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextDatum(middle_center);
-  int y = 52;
-  auto line = [&](const char *label, const char *value, uint16_t col) {
-    canvas.setTextColor(C_DIM);
-    canvas.drawString(label, 120, y);
-    canvas.setTextColor(col);
-    canvas.drawString(value, 120, y + 16);
-    y += 38;
-  };
-  line("BOARD", "T-Watch 2021 " BOARD_REV_NAME, C_TEXT);
-  snprintf(buf, sizeof(buf), "%u mV  %u%%%s", battery_mv_cached, battery_pct,
-           charging ? "  CHG" : "");
-  line("BATTERY", buf, charging ? C_OK : C_TEXT);
-  snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d", t.tm_year + 1900, t.tm_mon + 1,
-           t.tm_mday, t.tm_hour, t.tm_min);
-  line(ntp_synced ? "TIME (NTP)" : (time_ok ? "TIME (RTC)" : "TIME (BUILD)"), buf,
-       time_ok || ntp_synced ? C_TEXT : C_WARN);
-  snprintf(buf, sizeof(buf), "%u KB free", ESP.getFreeHeap() / 1024);
-  line("MEMORY", buf, C_TEXT);
+    char buf[40];
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(middle_center);
+    int y = 52;
+    auto line = [&](const char *label, const char *value, uint16_t col) {
+        canvas.setTextColor(C_DIM);
+        canvas.drawString(label, 120, y);
+        canvas.setTextColor(col);
+        canvas.drawString(value, 120, y + 16);
+        y += 38;
+    };
+    line("BOARD", "T-Watch 2021 " BOARD_REV_NAME, C_TEXT);
+    snprintf(buf, sizeof(buf), "%u mV  %u%%%s", battery_mv_cached, battery_pct, charging ? "  CHG" : "");
+    line("BATTERY", buf, charging ? C_OK : C_TEXT);
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+             t.tm_hour, t.tm_min);
+    line(ntp_synced ? "TIME (NTP)" : (time_ok ? "TIME (RTC)" : "TIME (BUILD)"), buf,
+         time_ok || ntp_synced ? C_TEXT : C_WARN);
+    snprintf(buf, sizeof(buf), "%u KB free", ESP.getFreeHeap() / 1024);
+    line("MEMORY", buf, C_TEXT);
 }
 
 static void render() {
-  time_t now = time(nullptr);
-  struct tm t;
-  localtime_r(&now, &t);
-  canvas.fillScreen(C_BG);
-  switch (face) {
-    case FACE_ANALOG: draw_analog(t); break;
-    case FACE_DIGITAL: draw_digital(t); break;
-    default: draw_info(t); break;
-  }
-  canvas.pushSprite(0, 0);
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    canvas.fillScreen(C_BG);
+    switch (face) {
+        case FACE_ANALOG:
+            draw_analog(t);
+            break;
+        case FACE_DIGITAL:
+            draw_digital(t);
+            break;
+        default:
+            draw_info(t);
+            break;
+    }
+    canvas.pushSprite(0, 0);
 }
 
 static void update_battery(bool force = false) {
-  if (!force && millis() - battery_updated < 5000) return;
-  battery_mv_cached = battery_mv();
-  battery_pct = battery_percent();
-  charging = battery_charging();
-  battery_updated = millis();
+    if (!force && millis() - battery_updated < 5000) {
+        return;
+    }
+    battery_mv_cached = battery_mv();
+    battery_pct = battery_percent();
+    charging = battery_charging();
+    battery_updated = millis();
 }
 
 // ================================ Sleep =======================================
 
 static void sleep_until_wake() {
 #if USE_LIGHT_SLEEP
-  log_i("Screen off, light sleep");
-  Serial.flush();
-  lcd.setBrightness(0);
-  lcd.sleep();
-  digitalWrite(PIN_MOTOR, LOW);
+    log_i("Screen off, light sleep");
+    Serial.flush();
+    lcd.setBrightness(0);
+    lcd.sleep();
+    digitalWrite(PIN_MOTOR, LOW);
 
-  const gpio_num_t pins[] = {(gpio_num_t)PIN_BTN_1, (gpio_num_t)PIN_BTN_2,
-                             (gpio_num_t)PIN_BTN_3, (gpio_num_t)PIN_TOUCH_INT};
-  for (auto p : pins) gpio_wakeup_enable(p, GPIO_INTR_LOW_LEVEL);
-  esp_sleep_enable_gpio_wakeup();
-  // Wake up once a minute anyway to keep the battery reading fresh.
-  esp_sleep_enable_timer_wakeup(60ULL * 1000000ULL);
+    const gpio_num_t pins[] = {(gpio_num_t)PIN_BTN_1, (gpio_num_t)PIN_BTN_2, (gpio_num_t)PIN_BTN_3,
+                               (gpio_num_t)PIN_TOUCH_INT};
+    for (auto p : pins) {
+        gpio_wakeup_enable(p, GPIO_INTR_LOW_LEVEL);
+    }
+    esp_sleep_enable_gpio_wakeup();
+    // Wake up once a minute anyway to keep the battery reading fresh.
+    esp_sleep_enable_timer_wakeup(60ULL * 1000000ULL);
 
-  while (true) {
-    esp_light_sleep_start();
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) break;
-  }
+    while (true) {
+        esp_light_sleep_start();
+        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+            break;
+        }
+    }
 
-  for (auto p : pins) gpio_wakeup_disable(p);
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
-  // gpio_wakeup_enable() reconfigured the pins' interrupt type; restore inputs
-  buttons_init();
-  pinMode(PIN_TOUCH_INT, INPUT);
+    for (auto p : pins) {
+        gpio_wakeup_disable(p);
+    }
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    // gpio_wakeup_enable() reconfigured the pins' interrupt type; restore inputs
+    buttons_init();
+    pinMode(PIN_TOUCH_INT, INPUT);
 
-  lcd.wakeup();
-  update_battery(true);
-  render();
-  lcd.setBrightness(kBrightness[brightness_idx]);
-  ignore_touch_until_release = true;
-  log_i("Woke up");
+    lcd.wakeup();
+    update_battery(true);
+    render();
+    lcd.setBrightness(kBrightness[brightness_idx]);
+    ignore_touch_until_release = true;
+    log_i("Woke up");
 #else
-  lcd.setBrightness(0);
-  while (buttons_poll() == BTN_NONE) {
-    TouchPoint tp;
-    if (touch_read(tp) && tp.down) break;
-    delay(50);
-  }
-  lcd.setBrightness(kBrightness[brightness_idx]);
-  ignore_touch_until_release = true;
+    lcd.setBrightness(0);
+    while (buttons_poll() == BTN_NONE) {
+        TouchPoint tp;
+        if (touch_read(tp) && tp.down) {
+            break;
+        }
+        delay(50);
+    }
+    lcd.setBrightness(kBrightness[brightness_idx]);
+    ignore_touch_until_release = true;
 #endif
-  last_activity = millis();
+    last_activity = millis();
 }
 
 // ================================ Main ========================================
 
 static void splash(const char *msg) {
-  canvas.fillScreen(C_BG);
-  canvas.setFont(&fonts::Font4);
-  canvas.setTextDatum(middle_center);
-  canvas.setTextColor(C_ACCENT);
-  canvas.drawString("T-Watch", 120, 100);
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextColor(C_DIM);
-  canvas.drawString(msg, 120, 135);
-  canvas.pushSprite(0, 0);
+    canvas.fillScreen(C_BG);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString("T-Watch", 120, 100);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString(msg, 120, 135);
+    canvas.pushSprite(0, 0);
 }
 
 void setup() {
-  power_init();  // first: keep the watch powered
-  Serial.begin(115200);
-  delay(50);
-  log_i("T-Watch 2021 %s, flash %u KB, PSRAM %u KB", BOARD_REV_NAME,
-        ESP.getFlashChipSize() / 1024, ESP.getPsramSize() / 1024);
+    power_init();  // first: keep the watch powered
+    Serial.begin(115200);
+    delay(50);
+    log_i("T-Watch 2021 %s, flash %u KB, PSRAM %u KB", BOARD_REV_NAME, ESP.getFlashChipSize() / 1024,
+          ESP.getPsramSize() / 1024);
 
-  motor_init();
-  buttons_init();
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
+    motor_init();
+    buttons_init();
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
 
-  lcd.init();
-  lcd.setBrightness(0);
-  // Full 16-bit frame buffer is 112 KB; fall back to 8-bit if RAM is short.
-  canvas.setColorDepth(16);
-  if (!canvas.createSprite(240, 240)) {
-    log_w("16-bit sprite failed, using 8-bit");
-    canvas.setColorDepth(8);
-    canvas.createSprite(240, 240);
-  }
-  splash("starting...");
-  lcd.setBrightness(kBrightness[brightness_idx]);
+    lcd.init();
+    lcd.setBrightness(0);
+    // Full 16-bit frame buffer is 112 KB; fall back to 8-bit if RAM is short.
+    canvas.setColorDepth(16);
+    if (!canvas.createSprite(240, 240)) {
+        log_w("16-bit sprite failed, using 8-bit");
+        canvas.setColorDepth(8);
+        canvas.createSprite(240, 240);
+    }
+    splash("starting...");
+    lcd.setBrightness(kBrightness[brightness_idx]);
 
-  touch_init();
-  rtc_init();
-  time_init();
-  update_battery(true);
+    touch_init();
+    rtc_init();
+    time_init();
+    update_battery(true);
 
-  if (strlen(WIFI_SSID) > 0) {
-    splash("syncing time...");
-    ntp_synced = ntp_sync();
-    if (ntp_synced) time_ok = true;
-  }
+    if (strlen(WIFI_SSID) > 0) {
+        splash("syncing time...");
+        ntp_synced = ntp_sync();
+        if (ntp_synced) {
+            time_ok = true;
+        }
+    }
 
-  motor_buzz(60);
-  last_activity = millis();
-  render();
+    motor_buzz(60);
+    last_activity = millis();
+    render();
 }
 
 void loop() {
-  static uint32_t last_render = 0;
-  motor_loop();
-  update_battery();
+    static uint32_t last_render = 0;
+    motor_loop();
+    update_battery();
 
-  switch (buttons_poll()) {
-    case BTN_1:  // screen off now
-      sleep_until_wake();
-      return;
-    case BTN_2:  // next face
-      face = (Face)((face + 1) % FACE_COUNT);
-      motor_buzz(25);
-      last_activity = millis();
-      last_render = 0;
-      break;
-    case BTN_3:  // brightness
-      brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
-      lcd.setBrightness(kBrightness[brightness_idx]);
-      motor_buzz(25);
-      last_activity = millis();
-      break;
-    default:
-      break;
-  }
-
-  TouchPoint tp;
-  if (touch_read(tp)) {
-    if (tp.down) last_activity = millis();
-    if (!tp.down && touch_was_down) {  // released: a tap switches the face
-      if (ignore_touch_until_release) {
-        ignore_touch_until_release = false;
-      } else {
-        face = (Face)((face + 1) % FACE_COUNT);
-        motor_buzz(25);
-        last_render = 0;
-      }
+    switch (buttons_poll()) {
+        case BTN_1:  // screen off now
+            sleep_until_wake();
+            return;
+        case BTN_2:  // next face
+            face = (Face)((face + 1) % FACE_COUNT);
+            motor_buzz(25);
+            last_activity = millis();
+            last_render = 0;
+            break;
+        case BTN_3:  // brightness
+            brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
+            lcd.setBrightness(kBrightness[brightness_idx]);
+            motor_buzz(25);
+            last_activity = millis();
+            break;
+        default:
+            break;
     }
-    touch_was_down = tp.down;
-  }
 
-  if (millis() - last_activity > kScreenTimeoutMs) {
-    sleep_until_wake();
-    return;
-  }
+    TouchPoint tp;
+    if (touch_read(tp)) {
+        if (tp.down) {
+            last_activity = millis();
+        }
+        if (!tp.down && touch_was_down) {  // released: a tap switches the face
+            if (ignore_touch_until_release) {
+                ignore_touch_until_release = false;
+            }
+            else {
+                face = (Face)((face + 1) % FACE_COUNT);
+                motor_buzz(25);
+                last_render = 0;
+            }
+        }
+        touch_was_down = tp.down;
+    }
 
-  // Analog face moves the second hand smoothly-ish at 5 fps; others at 2 fps
-  uint32_t period = face == FACE_ANALOG ? 200 : 500;
-  if (millis() - last_render >= period) {
-    render();
-    last_render = millis();
-  }
-  delay(10);
+    if (millis() - last_activity > kScreenTimeoutMs) {
+        sleep_until_wake();
+        return;
+    }
+
+    // Analog face moves the second hand smoothly-ish at 5 fps; others at 2 fps
+    uint32_t period = face == FACE_ANALOG ? 200 : 500;
+    if (millis() - last_render >= period) {
+        render();
+        last_render = millis();
+    }
+    delay(10);
 }
