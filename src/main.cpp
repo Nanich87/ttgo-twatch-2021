@@ -782,8 +782,8 @@ void setup() {
 
     lcd.init();
     lcd.setBrightness(0);
-    // Full 16-bit frame buffer is 112 KB; fall back to 8-bit if RAM is short.
-    // The 16-bit frame buffer (112 KB) goes to PSRAM; internal RAM stays free for Wi-Fi and BLE
+    // The 16-bit frame buffer (112 KB) goes to PSRAM, so internal RAM stays free
+    // for Wi-Fi and BLE. 8-bit is only a fallback if PSRAM is missing.
     canvas.setPsram(true);
     canvas.setColorDepth(16);
     if (!canvas.createSprite(240, 240)) {

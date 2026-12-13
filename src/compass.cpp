@@ -38,7 +38,7 @@ bool compass_init() {
     scale_x = prefs.getFloat("sx", 1);
     scale_y = prefs.getFloat("sy", 1);
 
-    compass_ok = mag.begin(Wire, QMC5883L_SLAVE_ADDRESS, PIN_I2C_SDA, PIN_I2C_SCL);
+    compass_ok = mag.begin(Wire, QMC5883L_SLAVE_ADDRESS);  // Wire is already started in setup()
     if (!compass_ok) {
         log_w("QMC5883L not found");
         return false;

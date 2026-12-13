@@ -43,7 +43,7 @@ static void save_steps() {
 bool motion_init() {
     prefs.begin("motion", false);
 
-    motion_ok = accel.begin(Wire, BMA4XX_I2C_ADDR_SDO_LOW, PIN_I2C_SDA, PIN_I2C_SCL);
+    motion_ok = accel.begin(Wire, BMA4XX_I2C_ADDR_SDO_LOW);  // Wire is already started in setup()
     if (!motion_ok) {
         log_w("BMA423 not found");
         return false;
