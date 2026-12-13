@@ -47,7 +47,9 @@ bool motion_init() {
                               200.0f,
                               AccelBandwidth::OSR2_AVG2,
                               AccelPerfMode::CIC_AVG_MODE);
-    accel.setRemapAxes(SensorRemap::TOP_LAYER_RIGHT_CORNER);
+    // The chip sits upside down on the board: X points to 3 o'clock, Y to 6 o'clock
+    // and Z into the watch. Wrist tilt needs X to 3, Y to 12 and Z out of the display.
+    accel.setRemapAxes(SensorRemap::BOTTOM_LAYER_BOTTOM_RIGHT_CORNER);
     accel.selectPlatform(SensorBMA423::Platform::WRISTBAND);
 
     // GPIO32 is shared with touch and the RTC: active low, open drain
@@ -114,4 +116,18 @@ uint8_t motion_poll() {
         events |= MOTION_DOUBLE_TAP;
     }
     return events;
+}
+
+bool motion_read_g(float &x, float &y, float &z) {
+    if (!motion_ok) {
+        return false;
+    }
+    AccelerometerData data;
+    if (!accel.readData(data)) {
+        return false;
+    }
+    x = data.mps2.x / 9.80665f;
+    y = data.mps2.y / 9.80665f;
+    z = data.mps2.z / 9.80665f;
+    return true;
 }

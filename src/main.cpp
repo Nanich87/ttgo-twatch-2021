@@ -235,13 +235,13 @@ static void draw_info(const struct tm &t) {
     char buf[40];
     canvas.setFont(&fonts::Font2);
     canvas.setTextDatum(middle_center);
-    int y = 52;
+    int y = 40;
     auto line = [&](const char *label, const char *value, uint16_t col) {
         canvas.setTextColor(C_DIM);
         canvas.drawString(label, 120, y);
         canvas.setTextColor(col);
         canvas.drawString(value, 120, y + 16);
-        y += 38;
+        y += 34;
     };
     line("BOARD", "T-Watch 2021 " BOARD_REV_NAME, C_TEXT);
     snprintf(buf, sizeof(buf), "%u mV  %u%%%s", battery_mv_cached, battery_pct, charging ? "  CHG" : "");
@@ -250,6 +250,12 @@ static void draw_info(const struct tm &t) {
              t.tm_hour, t.tm_min);
     line(ntp_synced ? "TIME (NTP)" : (time_ok ? "TIME (RTC)" : "TIME (BUILD)"), buf,
          time_ok || ntp_synced ? C_TEXT : C_WARN);
+    float ax = 0;
+    float ay = 0;
+    float az = 0;
+    motion_read_g(ax, ay, az);
+    snprintf(buf, sizeof(buf), "X %+.2f  Y %+.2f  Z %+.2f", ax, ay, az);
+    line("ACCEL (g)", buf, C_TEXT);
     snprintf(buf, sizeof(buf), "%u KB + PSRAM %u KB", ESP.getFreeHeap() / 1024, ESP.getFreePsram() / 1024);
     line("MEMORY", buf, C_TEXT);
 }
@@ -418,13 +424,6 @@ void setup() {
     buttons_init();
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
 
-    for (uint8_t addr = 1; addr < 127; addr++) {
-        Wire.beginTransmission(addr);
-        if (Wire.endTransmission() == 0) {
-            Serial.printf("I2C device at 0x%02X\n", addr);
-        }
-    }
-
     lcd.init();
     lcd.setBrightness(0);
     // Full 16-bit frame buffer is 112 KB; fall back to 8-bit if RAM is short.
@@ -467,21 +466,15 @@ void loop() {
 
     switch (buttons_poll()) {
         case BTN_1:  // screen off now
-            show_toast("BTN 1");
-            render();
-            delay(800);
             sleep_until_wake();
             return;
         case BTN_2:  // next face
-            show_toast("BTN 2");
             face = (Face)((face + 1) % FACE_COUNT);
             motor_buzz(25);
             last_activity = millis();
             last_render = 0;
             break;
         case BTN_3:  // brightness
-            show_toast("BTN 3");
-            last_render = 0;
             brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
             lcd.setBrightness(kBrightness[brightness_idx]);
             motor_buzz(25);
@@ -512,15 +505,9 @@ void loop() {
     if (millis() - last_motion >= 250) {
         last_motion = millis();
         uint8_t events = motion_poll();
-        if (events & MOTION_TILT) {
-            show_toast("TILT");
+        // A gesture while the screen is on keeps it on
+        if (events != MOTION_NONE) {
             last_activity = millis();
-            last_render = 0;
-        }
-        if (events & MOTION_DOUBLE_TAP) {
-            show_toast("DOUBLE TAP");
-            last_activity = millis();
-            last_render = 0;
         }
         motion_tick(time(nullptr));
     }

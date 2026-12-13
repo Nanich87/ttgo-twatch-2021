@@ -21,5 +21,8 @@ uint32_t motion_steps_today();
 // midnight and saves the count now and then.
 void motion_tick(time_t now);
 
+// Acceleration in g, in the chip's own axes
+bool motion_read_g(float &x, float &y, float &z);
+
 // Reads and clears the chip's interrupt status. Returns MotionEvent flags.
 uint8_t motion_poll();
