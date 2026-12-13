@@ -235,3 +235,55 @@ bool rtc_write(time_t utc) {
     };
     return i2c_write(I2C_ADDR_PCF8563, 0x02, r, 7);
 }
+
+// Control_2 (0x01): bit 3 AF alarm flag, bit 1 AIE alarm interrupt enable
+static const uint8_t kRtcControl2 = 0x01;
+static const uint8_t kRtcAlarmFlag = 0x08;
+static const uint8_t kRtcAlarmIrq = 0x02;
+// Alarm registers 0x09..0x0C: minute, hour, day, weekday. Bit 7 set = ignored.
+static const uint8_t kRtcAlarmMinute = 0x09;
+static const uint8_t kRtcAlarmOff = 0x80;
+
+bool rtc_alarm_set(uint8_t hour_utc, uint8_t minute_utc) {
+    if (!rtc_ok) {
+        return false;
+    }
+    // Match minute and hour only, so the alarm repeats every day
+    const uint8_t alarm[4] = {
+        bin2bcd(minute_utc),
+        bin2bcd(hour_utc),
+        kRtcAlarmOff,
+        kRtcAlarmOff,
+    };
+    if (!i2c_write(I2C_ADDR_PCF8563, kRtcAlarmMinute, alarm, 4)) {
+        return false;
+    }
+    const uint8_t ctrl = kRtcAlarmIrq;  // also clears AF
+    return i2c_write(I2C_ADDR_PCF8563, kRtcControl2, &ctrl, 1);
+}
+
+bool rtc_alarm_disable() {
+    if (!rtc_ok) {
+        return false;
+    }
+    const uint8_t alarm[4] = {kRtcAlarmOff, kRtcAlarmOff, kRtcAlarmOff, kRtcAlarmOff};
+    const uint8_t ctrl = 0x00;
+    return i2c_write(I2C_ADDR_PCF8563, kRtcAlarmMinute, alarm, 4) && i2c_write(I2C_ADDR_PCF8563, kRtcControl2, &ctrl, 1);
+}
+
+bool rtc_alarm_fired() {
+    uint8_t ctrl = 0;
+    if (!rtc_ok || !i2c_read(I2C_ADDR_PCF8563, kRtcControl2, &ctrl, 1)) {
+        return false;
+    }
+    return (ctrl & kRtcAlarmFlag) != 0;
+}
+
+bool rtc_alarm_clear() {
+    uint8_t ctrl = 0;
+    if (!rtc_ok || !i2c_read(I2C_ADDR_PCF8563, kRtcControl2, &ctrl, 1)) {
+        return false;
+    }
+    ctrl &= (uint8_t)~kRtcAlarmFlag;
+    return i2c_write(I2C_ADDR_PCF8563, kRtcControl2, &ctrl, 1);
+}

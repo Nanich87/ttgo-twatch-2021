@@ -39,3 +39,9 @@ bool rtc_init();
 bool rtc_valid();  // false if the oscillator stopped (lost power)
 bool rtc_read(time_t &utc);
 bool rtc_write(time_t utc);
+// Daily alarm at hour:minute UTC. The RTC pulls GPIO32 low when it fires,
+// until rtc_alarm_clear() is called.
+bool rtc_alarm_set(uint8_t hour_utc, uint8_t minute_utc);
+bool rtc_alarm_disable();
+bool rtc_alarm_fired();
+bool rtc_alarm_clear();

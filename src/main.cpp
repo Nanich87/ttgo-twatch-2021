@@ -1,6 +1,7 @@
 // T-Watch 2021 firmware: round watch face with RTC, NTP sync, touch,
 // buttons, battery and screen-off light sleep.
 #include <Arduino.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_sleep.h>
@@ -53,6 +54,7 @@ enum Face : uint8_t {
     FACE_STEPS,
     FACE_STOPWATCH,
     FACE_TIMER,
+    FACE_ALARM,
     FACE_INFO,
     FACE_COUNT
 };
@@ -90,6 +92,16 @@ static const char *alert_title = "";
 static uint32_t alert_started = 0;
 static uint32_t alert_next_buzz = 0;
 static const uint32_t kAlertMaxMs = 60000;
+
+// Daily alarm, local time, kept in flash
+static Preferences alarm_prefs;
+static bool alarm_on = false;
+static uint8_t alarm_hour = 7;
+static uint8_t alarm_minute = 0;
+
+// Where the last touch was, for the alarm face
+static int16_t touch_x = 0;
+static int16_t touch_y = 0;
 
 // ================================ Time ========================================
 
@@ -446,6 +458,66 @@ static void alert_stop() {
     digitalWrite(PIN_MOTOR, LOW);
 }
 
+// The RTC keeps UTC: find the next local hour:minute and program its UTC time.
+// Called again after each alarm, so a summer/winter time change is followed.
+static void alarm_apply() {
+    alarm_prefs.putBool("on", alarm_on);
+    alarm_prefs.putUChar("hour", alarm_hour);
+    alarm_prefs.putUChar("minute", alarm_minute);
+    if (!alarm_on) {
+        rtc_alarm_disable();
+        return;
+    }
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    t.tm_hour = alarm_hour;
+    t.tm_min = alarm_minute;
+    t.tm_sec = 0;
+    t.tm_isdst = -1;
+    time_t next = mktime(&t);
+    if (next <= now) {
+        t.tm_mday += 1;
+        t.tm_isdst = -1;
+        next = mktime(&t);
+    }
+    struct tm u;
+    gmtime_r(&next, &u);
+    rtc_alarm_set(u.tm_hour, u.tm_min);
+}
+
+static void alarm_init() {
+    alarm_prefs.begin("alarm", false);
+    alarm_on = alarm_prefs.getBool("on", false);
+    alarm_hour = alarm_prefs.getUChar("hour", 7);
+    alarm_minute = alarm_prefs.getUChar("minute", 0);
+    alarm_apply();
+}
+
+static void draw_alarm() {
+    char buf[8];
+    canvas.setTextDatum(middle_center);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(alarm_on ? C_OK : C_DIM);
+    canvas.drawString(alarm_on ? "ALARM - ON" : "ALARM - OFF", 120, 58);
+
+    // Hours and minutes are drawn apart, so each can be tapped
+    canvas.setFont(&fonts::Font7);
+    canvas.setTextColor(alarm_on ? C_TEXT : C_DIM);
+    snprintf(buf, sizeof(buf), "%02u", alarm_hour);
+    canvas.drawString(buf, 78, 112);
+    snprintf(buf, sizeof(buf), "%02u", alarm_minute);
+    canvas.drawString(buf, 162, 112);
+    canvas.fillCircle(120, 100, 4, C_ACCENT);
+    canvas.fillCircle(120, 124, 4, C_ACCENT);
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString("+1 h", 78, 152);
+    canvas.drawString("+5 min", 162, 152);
+    draw_hint("BTN3: on / off");
+}
+
 static void render() {
     time_t now = time(nullptr);
     struct tm t;
@@ -471,6 +543,9 @@ static void render() {
             break;
         case FACE_TIMER:
             draw_timer();
+            break;
+        case FACE_ALARM:
+            draw_alarm();
             break;
         default:
             draw_info(t);
@@ -646,6 +721,7 @@ void setup() {
     time_init();
     motion_init();
     motion_tick(time(nullptr));
+    alarm_init();
     update_battery(true);
 
     if (strlen(WIFI_SSID) > 0) {
@@ -694,6 +770,20 @@ static void on_tap() {
         }
         return;
     }
+    if (face == FACE_ALARM) {
+        // Taps on the hours or the minutes change them; elsewhere: next face
+        if (touch_y > 70 && touch_y < 170) {
+            if (touch_x < 120) {
+                alarm_hour = (alarm_hour + 1) % 24;
+            }
+            else {
+                alarm_minute = (alarm_minute + 5) % 60;
+            }
+            alarm_on = true;
+            alarm_apply();
+            return;
+        }
+    }
     face = (Face)((face + 1) % FACE_COUNT);
 }
 
@@ -702,6 +792,18 @@ void loop() {
     static uint32_t last_motion = 0;
     motor_loop();
     update_battery();
+
+    // The RTC alarm keeps GPIO32 low until its flag is cleared
+    static uint32_t last_alarm_check = 0;
+    if (alarm_on && millis() - last_alarm_check >= 1000) {
+        last_alarm_check = millis();
+        if (rtc_alarm_fired()) {
+            rtc_alarm_clear();
+            alarm_apply();
+            face = FACE_ALARM;
+            alert_start("ALARM");
+        }
+    }
 
     // Countdown finished
     if (timer_running && timer_ms_left() == 0) {
@@ -748,6 +850,10 @@ void loop() {
                 timer_preset = (timer_preset + 1) % sizeof(kTimerMinutes);
                 timer_left = timer_preset_ms();
             }
+            else if (face == FACE_ALARM) {
+                alarm_on = !alarm_on;
+                alarm_apply();
+            }
             else {
                 brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
                 lcd.setBrightness(kBrightness[brightness_idx]);
@@ -764,6 +870,8 @@ void loop() {
     if (touch_read(tp)) {
         if (tp.down) {
             last_activity = millis();
+            touch_x = tp.x;
+            touch_y = tp.y;
         }
         if (!tp.down && touch_was_down) {  // released: a tap switches the face
             if (ignore_touch_until_release) {
