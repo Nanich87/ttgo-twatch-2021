@@ -12,6 +12,7 @@
 #include "display.h"
 #include "hw.h"
 #include "motion.h"
+#include "compass.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -55,6 +56,7 @@ enum Face : uint8_t {
     FACE_STOPWATCH,
     FACE_TIMER,
     FACE_ALARM,
+    FACE_COMPASS,
     FACE_INFO,
     FACE_COUNT
 };
@@ -518,6 +520,75 @@ static void draw_alarm() {
     draw_hint("BTN3: on / off");
 }
 
+static float compass_x = 0;
+static float compass_y = 0;
+static float compass_heading = 0;
+static bool compass_has_data = false;
+static uint32_t calibration_ends = 0;
+static const uint32_t kCalibrationMs = 20000;
+
+static void draw_compass() {
+    float x = 0;
+    float y = 0;
+    float heading = 0;
+    if (compass_read(x, y, heading)) {
+        compass_x = x;
+        compass_y = y;
+        compass_heading = heading;
+        compass_has_data = true;
+    }
+
+    canvas.setTextDatum(middle_center);
+    if (compass_calibrating()) {
+        int32_t left = (int32_t)(calibration_ends - millis());
+        canvas.setFont(&fonts::Font4);
+        canvas.setTextColor(C_ACCENT);
+        canvas.drawString("CALIBRATING", 120, 90);
+        canvas.setFont(&fonts::Font2);
+        canvas.setTextColor(C_TEXT);
+        canvas.drawString("turn the watch slowly", 120, 125);
+        canvas.drawString("in all directions", 120, 143);
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%ld s", left > 0 ? (long)(left / 1000 + 1) : 0L);
+        canvas.setTextColor(C_DIM);
+        canvas.drawString(buf, 120, 175);
+        return;
+    }
+
+    // Dial: the letters stay with the world, so they turn against the heading
+    canvas.drawCircle(120, 120, 112, C_TICK);
+    const char *names[] = {"N", "E", "S", "W"};
+    canvas.setFont(&fonts::Font4);
+    for (int i = 0; i < 4; i++) {
+        int px = 0;
+        int py = 0;
+        polar(i * 90.0f - compass_heading, 96, px, py);
+        canvas.setTextColor(i == 0 ? C_SECOND : C_DIM);
+        canvas.drawString(names[i], px, py);
+    }
+    // Needle to the north
+    int nx = 0;
+    int ny = 0;
+    polar(-compass_heading, 70, nx, ny);
+    canvas.drawWideLine(120, 120, nx, ny, 4.0f, C_SECOND);
+    canvas.fillSmoothCircle(120, 120, 5, C_TEXT);
+
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%03.0f", compass_heading);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(compass_has_data ? buf : "---", 120, 160);
+
+    snprintf(buf, sizeof(buf), "X %+.2f  Y %+.2f", compass_x, compass_y);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString(buf, 120, 186);
+    if (!compass_calibrated()) {
+        canvas.setTextColor(C_WARN);
+        canvas.drawString("BTN3: calibrate", 120, 204);
+    }
+}
+
 static void render() {
     time_t now = time(nullptr);
     struct tm t;
@@ -546,6 +617,9 @@ static void render() {
             break;
         case FACE_ALARM:
             draw_alarm();
+            break;
+        case FACE_COMPASS:
+            draw_compass();
             break;
         default:
             draw_info(t);
@@ -613,6 +687,7 @@ static void sleep_until_wake() {
     lcd.setBrightness(0);
     lcd.sleep();
     digitalWrite(PIN_MOTOR, LOW);
+    compass_stop();
 
     const gpio_num_t pins[] = {(gpio_num_t)PIN_BTN_1, (gpio_num_t)PIN_BTN_2, (gpio_num_t)PIN_BTN_3,
                                (gpio_num_t)PIN_TOUCH_INT};
@@ -657,6 +732,9 @@ static void sleep_until_wake() {
     pinMode(PIN_TOUCH_INT, INPUT);
 
     lcd.wakeup();
+    if (face == FACE_COMPASS) {
+        compass_start();
+    }
     update_battery(true);
     render();
     lcd.setBrightness(kBrightness[brightness_idx]);
@@ -722,6 +800,7 @@ void setup() {
     motion_init();
     motion_tick(time(nullptr));
     alarm_init();
+    compass_init();
     update_battery(true);
 
     if (strlen(WIFI_SSID) > 0) {
@@ -854,6 +933,10 @@ void loop() {
                 alarm_on = !alarm_on;
                 alarm_apply();
             }
+            else if (face == FACE_COMPASS && !compass_calibrating()) {
+                compass_calibration_start();
+                calibration_ends = millis() + kCalibrationMs;
+            }
             else {
                 brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
                 lcd.setBrightness(kBrightness[brightness_idx]);
@@ -895,6 +978,25 @@ void loop() {
         motion_tick(time(nullptr));
     }
 
+    // The magnetometer only runs while its face is shown
+    static bool compass_running = false;
+    if ((face == FACE_COMPASS) != compass_running) {
+        compass_running = face == FACE_COMPASS;
+        if (compass_running) {
+            compass_start();
+        }
+        else {
+            compass_stop();
+        }
+    }
+    if (compass_calibrating()) {
+        last_activity = millis();
+        if ((int32_t)(millis() - calibration_ends) >= 0) {
+            compass_calibration_finish();
+            motor_buzz(200);
+        }
+    }
+
     if (millis() - last_activity > kScreenTimeoutMs) {
         sleep_until_wake();
         return;
@@ -907,6 +1009,9 @@ void loop() {
         period = 200;
     }
     if (face == FACE_STOPWATCH && sw_running) {
+        period = 100;
+    }
+    if (face == FACE_COMPASS) {
         period = 100;
     }
     if (millis() - last_render >= period) {
