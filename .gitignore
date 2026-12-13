@@ -1,0 +1,5 @@
+.pio/
+.venv/
+include/secrets.h
+backup/
+.vscode/
