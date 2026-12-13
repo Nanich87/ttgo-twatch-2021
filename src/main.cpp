@@ -51,6 +51,8 @@ enum Face : uint8_t {
     FACE_ANALOG = 0,
     FACE_DIGITAL,
     FACE_STEPS,
+    FACE_STOPWATCH,
+    FACE_TIMER,
     FACE_INFO,
     FACE_COUNT
 };
@@ -69,6 +71,25 @@ static uint32_t battery_updated = 0;
 // Short message drawn over the current face, e.g. the name of a pressed button
 static char toast_text[32] = "";
 static uint32_t toast_until = 0;
+
+// Stopwatch. millis() keeps counting during light sleep.
+static bool sw_running = false;
+static uint32_t sw_started = 0;
+static uint32_t sw_elapsed = 0;  // time counted before the last start
+
+// Countdown timer
+static const uint8_t kTimerMinutes[] = {1, 2, 3, 5, 10, 15, 20, 30, 45, 60};
+static uint8_t timer_preset = 3;  // 5 minutes
+static bool timer_running = false;
+static uint32_t timer_ends = 0;
+static uint32_t timer_left = 5UL * 60UL * 1000UL;  // while paused or stopped
+
+// Alert: the screen stays on and the motor buzzes until dismissed
+static bool alerting = false;
+static const char *alert_title = "";
+static uint32_t alert_started = 0;
+static uint32_t alert_next_buzz = 0;
+static const uint32_t kAlertMaxMs = 60000;
 
 // ================================ Time ========================================
 
@@ -309,11 +330,132 @@ static void draw_steps() {
     canvas.drawString(buf, 120, 186);
 }
 
+static uint32_t stopwatch_ms() {
+    if (sw_running) {
+        return sw_elapsed + (millis() - sw_started);
+    }
+    return sw_elapsed;
+}
+
+static uint32_t timer_ms_left() {
+    if (!timer_running) {
+        return timer_left;
+    }
+    int32_t left = (int32_t)(timer_ends - millis());
+    return left > 0 ? (uint32_t)left : 0;
+}
+
+static uint32_t timer_preset_ms() {
+    return (uint32_t)kTimerMinutes[timer_preset] * 60UL * 1000UL;
+}
+
+static void draw_hint(const char *text) {
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString(text, 120, 196);
+}
+
+static void draw_stopwatch() {
+    uint32_t ms = stopwatch_ms();
+    uint32_t total_s = ms / 1000;
+    char buf[24];
+
+    canvas.setTextDatum(middle_center);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(sw_running ? C_OK : C_DIM);
+    canvas.drawString(sw_running ? "STOPWATCH - RUNNING" : "STOPWATCH", 120, 58);
+
+    if (total_s >= 3600) {
+        snprintf(buf, sizeof(buf), "%lu:%02lu:%02lu", total_s / 3600, (total_s / 60) % 60, total_s % 60);
+    }
+    else {
+        snprintf(buf, sizeof(buf), "%02lu:%02lu", total_s / 60, total_s % 60);
+    }
+    canvas.setFont(&fonts::Font7);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(buf, 120, 112);
+
+    snprintf(buf, sizeof(buf), ".%lu", (ms / 100) % 10);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString(buf, 120, 158);
+
+    draw_hint(sw_running ? "tap: stop" : "tap: start   BTN3: reset");
+}
+
+static void draw_timer() {
+    uint32_t left = timer_ms_left();
+    uint32_t total = timer_preset_ms();
+    float part = total > 0 ? (float)left / total : 0;
+    if (part > 1.0f) {
+        part = 1.0f;
+    }
+
+    canvas.fillArc(120, 120, 104, 114, 0, 360, C_TICK);
+    if (part > 0) {
+        canvas.fillArc(120, 120, 104, 114, 270, 270 + 360.0f * part, timer_running ? C_OK : C_ACCENT);
+    }
+
+    // Round up, so the display shows 00:00 only when the time is up
+    uint32_t s = (left + 999) / 1000;
+    char buf[24];
+    canvas.setTextDatum(middle_center);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(timer_running ? C_OK : C_DIM);
+    canvas.drawString(timer_running ? "TIMER - RUNNING" : "TIMER", 120, 58);
+
+    snprintf(buf, sizeof(buf), "%02lu:%02lu", s / 60, s % 60);
+    canvas.setFont(&fonts::Font7);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(buf, 120, 112);
+
+    snprintf(buf, sizeof(buf), "%u min", kTimerMinutes[timer_preset]);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString(buf, 120, 158);
+
+    if (timer_running) {
+        draw_hint("tap: pause");
+    }
+    else {
+        draw_hint("tap: start   BTN3: minutes");
+    }
+}
+
+static void draw_alert() {
+    bool on = ((millis() - alert_started) / 500) % 2 == 0;
+    canvas.fillScreen(on ? C_ACCENT : C_BG);
+    canvas.setTextDatum(middle_center);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(on ? C_BG : C_ACCENT);
+    canvas.drawString(alert_title, 120, 110);
+    canvas.setFont(&fonts::Font2);
+    canvas.drawString("tap or press a button", 120, 150);
+}
+
+static void alert_start(const char *title) {
+    alerting = true;
+    alert_title = title;
+    alert_started = millis();
+    alert_next_buzz = 0;
+}
+
+static void alert_stop() {
+    alerting = false;
+    digitalWrite(PIN_MOTOR, LOW);
+}
+
 static void render() {
     time_t now = time(nullptr);
     struct tm t;
     localtime_r(&now, &t);
     canvas.fillScreen(C_BG);
+    if (alerting) {
+        draw_alert();
+        canvas.pushSprite(0, 0);
+        return;
+    }
     switch (face) {
         case FACE_ANALOG:
             draw_analog(t);
@@ -323,6 +465,12 @@ static void render() {
             break;
         case FACE_STEPS:
             draw_steps();
+            break;
+        case FACE_STOPWATCH:
+            draw_stopwatch();
+            break;
+        case FACE_TIMER:
+            draw_timer();
             break;
         default:
             draw_info(t);
@@ -400,14 +548,24 @@ static void sleep_until_wake() {
     // watch would wake up again at once
     motion_poll();
     esp_sleep_enable_gpio_wakeup();
-    // Wake up once a minute anyway to keep the battery reading fresh.
-    esp_sleep_enable_timer_wakeup(60ULL * 1000000ULL);
-
     while (true) {
+        // Wake up once a minute anyway to keep the battery reading fresh, or
+        // earlier when the countdown timer ends
+        uint64_t sleep_us = 60ULL * 1000000ULL;
+        if (timer_running) {
+            uint64_t left_us = (uint64_t)timer_ms_left() * 1000ULL + 1000ULL;
+            if (left_us < sleep_us) {
+                sleep_us = left_us;
+            }
+        }
+        esp_sleep_enable_timer_wakeup(sleep_us);
         esp_light_sleep_start();
         if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
             // Timer wake-up: start a new step count at midnight even while asleep
             motion_tick(time(nullptr));
+            if (timer_running && timer_ms_left() == 0) {
+                break;
+            }
             continue;
         }
         if (should_wake_screen()) {
@@ -503,13 +661,76 @@ void setup() {
     render();
 }
 
+// A tap on the screen: an action on the stopwatch and timer faces,
+// otherwise the next face
+static void on_tap() {
+    motor_buzz(25);
+    if (alerting) {
+        alert_stop();
+        return;
+    }
+    if (face == FACE_STOPWATCH) {
+        if (sw_running) {
+            sw_elapsed = stopwatch_ms();
+            sw_running = false;
+        }
+        else {
+            sw_started = millis();
+            sw_running = true;
+        }
+        return;
+    }
+    if (face == FACE_TIMER) {
+        if (timer_running) {
+            timer_left = timer_ms_left();
+            timer_running = false;
+        }
+        else {
+            if (timer_left == 0) {
+                timer_left = timer_preset_ms();
+            }
+            timer_ends = millis() + timer_left;
+            timer_running = true;
+        }
+        return;
+    }
+    face = (Face)((face + 1) % FACE_COUNT);
+}
+
 void loop() {
     static uint32_t last_render = 0;
     static uint32_t last_motion = 0;
     motor_loop();
     update_battery();
 
-    switch (buttons_poll()) {
+    // Countdown finished
+    if (timer_running && timer_ms_left() == 0) {
+        timer_running = false;
+        timer_left = timer_preset_ms();
+        face = FACE_TIMER;
+        alert_start("TIME'S UP");
+    }
+
+    if (alerting) {
+        last_activity = millis();
+        if ((int32_t)(millis() - alert_next_buzz) >= 0) {
+            motor_buzz(400);
+            alert_next_buzz = millis() + 800;
+        }
+        if (millis() - alert_started > kAlertMaxMs) {
+            alert_stop();
+        }
+    }
+
+    ButtonId button = buttons_poll();
+    if (button != BTN_NONE && alerting) {
+        alert_stop();
+        last_activity = millis();
+        last_render = 0;
+        button = BTN_NONE;
+    }
+
+    switch (button) {
         case BTN_1:  // screen off now
             sleep_until_wake();
             return;
@@ -519,11 +740,21 @@ void loop() {
             last_activity = millis();
             last_render = 0;
             break;
-        case BTN_3:  // brightness
-            brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
-            lcd.setBrightness(kBrightness[brightness_idx]);
+        case BTN_3:
+            if (face == FACE_STOPWATCH && !sw_running) {
+                sw_elapsed = 0;
+            }
+            else if (face == FACE_TIMER && !timer_running) {
+                timer_preset = (timer_preset + 1) % sizeof(kTimerMinutes);
+                timer_left = timer_preset_ms();
+            }
+            else {
+                brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
+                lcd.setBrightness(kBrightness[brightness_idx]);
+            }
             motor_buzz(25);
             last_activity = millis();
+            last_render = 0;
             break;
         default:
             break;
@@ -539,8 +770,7 @@ void loop() {
                 ignore_touch_until_release = false;
             }
             else {
-                face = (Face)((face + 1) % FACE_COUNT);
-                motor_buzz(25);
+                on_tap();
                 last_render = 0;
             }
         }
@@ -562,8 +792,15 @@ void loop() {
         return;
     }
 
-    // Analog face moves the second hand smoothly-ish at 5 fps; others at 2 fps
-    uint32_t period = face == FACE_ANALOG ? 200 : 500;
+    // Analog face moves the second hand smoothly-ish at 5 fps; the running
+    // stopwatch shows tenths; others at 2 fps
+    uint32_t period = 500;
+    if (face == FACE_ANALOG || alerting) {
+        period = 200;
+    }
+    if (face == FACE_STOPWATCH && sw_running) {
+        period = 100;
+    }
     if (millis() - last_render >= period) {
         render();
         last_render = millis();
