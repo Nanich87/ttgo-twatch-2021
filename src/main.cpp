@@ -61,6 +61,9 @@ static uint8_t battery_pct = 0;
 static uint16_t battery_mv_cached = 0;
 static bool charging = false;
 static uint32_t battery_updated = 0;
+// Short message drawn over the current face, e.g. the name of a pressed button
+static char toast_text[32] = "";
+static uint32_t toast_until = 0;
 
 // ================================ Time ========================================
 
@@ -242,8 +245,25 @@ static void draw_info(const struct tm &t) {
              t.tm_hour, t.tm_min);
     line(ntp_synced ? "TIME (NTP)" : (time_ok ? "TIME (RTC)" : "TIME (BUILD)"), buf,
          time_ok || ntp_synced ? C_TEXT : C_WARN);
-    snprintf(buf, sizeof(buf), "%u KB free", ESP.getFreeHeap() / 1024);
+    snprintf(buf, sizeof(buf), "%u KB + PSRAM %u KB", ESP.getFreeHeap() / 1024, ESP.getFreePsram() / 1024);
     line("MEMORY", buf, C_TEXT);
+}
+
+static void show_toast(const char *text) {
+    strlcpy(toast_text, text, sizeof(toast_text));
+    toast_until = millis() + 1500;
+}
+
+static void draw_toast() {
+    if ((int32_t)(millis() - toast_until) >= 0) {
+        return;
+    }
+    canvas.fillRoundRect(40, 96, 160, 48, 12, C_TICK);
+    canvas.drawRoundRect(40, 96, 160, 48, 12, C_ACCENT);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(toast_text, 120, 121);
 }
 
 static void render() {
@@ -262,6 +282,7 @@ static void render() {
             draw_info(t);
             break;
     }
+    draw_toast();
     canvas.pushSprite(0, 0);
 }
 
@@ -348,16 +369,25 @@ void setup() {
     power_init();  // first: keep the watch powered
     Serial.begin(115200);
     delay(50);
-    log_i("T-Watch 2021 %s, flash %u KB, PSRAM %u KB", BOARD_REV_NAME, ESP.getFlashChipSize() / 1024,
-          ESP.getPsramSize() / 1024);
+    Serial.printf("T-Watch 2021 %s, flash %u KB, PSRAM %u KB\n", BOARD_REV_NAME, ESP.getFlashChipSize() / 1024,
+                  ESP.getPsramSize() / 1024);
 
     motor_init();
     buttons_init();
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
 
+    for (uint8_t addr = 1; addr < 127; addr++) {
+        Wire.beginTransmission(addr);
+        if (Wire.endTransmission() == 0) {
+            Serial.printf("I2C device at 0x%02X\n", addr);
+        }
+    }
+
     lcd.init();
     lcd.setBrightness(0);
     // Full 16-bit frame buffer is 112 KB; fall back to 8-bit if RAM is short.
+    // The 16-bit frame buffer (112 KB) goes to PSRAM; internal RAM stays free for Wi-Fi and BLE
+    canvas.setPsram(true);
     canvas.setColorDepth(16);
     if (!canvas.createSprite(240, 240)) {
         log_w("16-bit sprite failed, using 8-bit");
@@ -392,15 +422,21 @@ void loop() {
 
     switch (buttons_poll()) {
         case BTN_1:  // screen off now
+            show_toast("BTN 1");
+            render();
+            delay(800);
             sleep_until_wake();
             return;
         case BTN_2:  // next face
+            show_toast("BTN 2");
             face = (Face)((face + 1) % FACE_COUNT);
             motor_buzz(25);
             last_activity = millis();
             last_render = 0;
             break;
         case BTN_3:  // brightness
+            show_toast("BTN 3");
+            last_render = 0;
             brightness_idx = (brightness_idx + 1) % sizeof(kBrightness);
             lcd.setBrightness(kBrightness[brightness_idx]);
             motor_buzz(25);
