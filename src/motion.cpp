@@ -1,0 +1,117 @@
+#include "motion.h"
+
+#include <AccelerometerDrv.hpp>
+#include <Preferences.h>
+#include <Wire.h>
+
+#include "board.h"
+
+static SensorBMA423 accel;
+static Preferences prefs;
+static bool motion_ok = false;
+
+// Steps counted before the last restart today, read back from flash
+static uint32_t steps_offset = 0;
+// Local date of the current count as YYYYMMDD, 0 until the time is known
+static uint32_t steps_day = 0;
+static uint32_t steps_saved = 0;
+static uint32_t saved_at = 0;
+static const uint32_t kSaveIntervalMs = 10UL * 60UL * 1000UL;
+
+static uint32_t local_day(time_t now) {
+    struct tm t;
+    localtime_r(&now, &t);
+    return (uint32_t)(t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
+}
+
+static void save_steps() {
+    uint32_t steps = motion_steps_today();
+    prefs.putUInt("day", steps_day);
+    prefs.putUInt("steps", steps);
+    steps_saved = steps;
+    saved_at = millis();
+}
+
+bool motion_init() {
+    prefs.begin("motion", false);
+
+    motion_ok = accel.begin(Wire, BMA4XX_I2C_ADDR_SDO_LOW, PIN_I2C_SDA, PIN_I2C_SCL);
+    if (!motion_ok) {
+        log_w("BMA423 not found");
+        return false;
+    }
+
+    // 200 Hz is the minimum for tap detection
+    accel.configAccelerometer(OperationMode::NORMAL,
+                              AccelFullScaleRange::FS_2G,
+                              200.0f,
+                              AccelBandwidth::OSR2_AVG2,
+                              AccelPerfMode::CIC_AVG_MODE);
+    accel.setRemapAxes(SensorRemap::TOP_LAYER_RIGHT_CORNER);
+    accel.selectPlatform(SensorBMA423::Platform::WRISTBAND);
+
+    // GPIO32 is shared with touch and the RTC: active low, open drain
+    accel.setInterruptPinConfig(InterruptPinMap::PIN1,
+                                false,  // level trigger
+                                true,   // active low (open drain)
+                                true,   // output enable
+                                false); // input disable
+
+    accel.enableStepCounter(true, 1, true);
+    accel.enableTiltDetector(true, true, InterruptPinMap::PIN1);
+    accel.selectTapType(TapType::DOUBLE_TAP);
+    accel.enableTapDetector(true, true, InterruptPinMap::PIN1);
+    accel.getInterruptStatus();
+
+    Serial.printf("BMA423 ready\n");
+    return true;
+}
+
+uint32_t motion_steps_today() {
+    if (!motion_ok) {
+        return steps_offset;
+    }
+    return steps_offset + accel.getStepCount();
+}
+
+void motion_tick(time_t now) {
+    if (!motion_ok) {
+        return;
+    }
+    uint32_t today = local_day(now);
+    if (steps_day == 0) {
+        // First call after boot: continue today's count if there is one
+        if (prefs.getUInt("day", 0) == today) {
+            steps_offset = prefs.getUInt("steps", 0);
+        }
+        steps_day = today;
+        steps_saved = motion_steps_today();
+        saved_at = millis();
+        return;
+    }
+    if (today != steps_day) {
+        accel.resetStepCounter();
+        steps_offset = 0;
+        steps_day = today;
+        save_steps();
+        return;
+    }
+    if (motion_steps_today() != steps_saved && millis() - saved_at > kSaveIntervalMs) {
+        save_steps();
+    }
+}
+
+uint8_t motion_poll() {
+    if (!motion_ok) {
+        return MOTION_NONE;
+    }
+    uint16_t status = accel.getInterruptStatus();
+    uint8_t events = MOTION_NONE;
+    if (status & BMA423_TILT_INT) {
+        events |= MOTION_TILT;
+    }
+    if (status & BMA423_WAKEUP_INT) {
+        events |= MOTION_DOUBLE_TAP;
+    }
+    return events;
+}

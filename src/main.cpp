@@ -10,6 +10,7 @@
 #include "board.h"
 #include "display.h"
 #include "hw.h"
+#include "motion.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -24,6 +25,9 @@
 static const char *kTimeZone = "EET-2EEST,M3.5.0/3,M10.5.0/4";
 static const uint32_t kScreenTimeoutMs = 15000;
 static const uint8_t kBrightness[] = {40, 100, 170, 255};
+static const uint32_t kStepGoal = 10000;
+// Average step length for the distance estimate
+static const float kStepLengthM = 0.75f;
 #define USE_LIGHT_SLEEP 1
 
 // ---- Colors ------------------------------------------------------------------
@@ -46,6 +50,7 @@ static LGFX_Sprite canvas(&lcd);
 enum Face : uint8_t {
     FACE_ANALOG = 0,
     FACE_DIGITAL,
+    FACE_STEPS,
     FACE_INFO,
     FACE_COUNT
 };
@@ -266,6 +271,38 @@ static void draw_toast() {
     canvas.drawString(toast_text, 120, 121);
 }
 
+static void draw_steps() {
+    uint32_t steps = motion_steps_today();
+    float done = steps >= kStepGoal ? 1.0f : (float)steps / kStepGoal;
+
+    // Progress ring towards the daily goal, starting at the top
+    canvas.fillArc(120, 120, 104, 114, 0, 360, C_TICK);
+    if (done > 0) {
+        canvas.fillArc(120, 120, 104, 114, 270, 270 + 360.0f * done, steps >= kStepGoal ? C_OK : C_ACCENT);
+    }
+
+    char buf[24];
+    canvas.setTextDatum(middle_center);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString("STEPS TODAY", 120, 62);
+
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)steps);
+    canvas.setFont(&fonts::Font7);
+    canvas.setTextColor(C_TEXT);
+    canvas.drawString(buf, 120, 112);
+
+    snprintf(buf, sizeof(buf), "%.2f km", steps * kStepLengthM / 1000.0f);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextColor(C_ACCENT);
+    canvas.drawString(buf, 120, 158);
+
+    snprintf(buf, sizeof(buf), "goal %lu", (unsigned long)kStepGoal);
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(C_DIM);
+    canvas.drawString(buf, 120, 186);
+}
+
 static void render() {
     time_t now = time(nullptr);
     struct tm t;
@@ -277,6 +314,9 @@ static void render() {
             break;
         case FACE_DIGITAL:
             draw_digital(t);
+            break;
+        case FACE_STEPS:
+            draw_steps();
             break;
         default:
             draw_info(t);
@@ -320,6 +360,8 @@ static void sleep_until_wake() {
         if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
             break;
         }
+        // Timer wake-up: start a new step count at midnight even while asleep
+        motion_tick(time(nullptr));
     }
 
     for (auto p : pins) {
@@ -400,6 +442,8 @@ void setup() {
     touch_init();
     rtc_init();
     time_init();
+    motion_init();
+    motion_tick(time(nullptr));
     update_battery(true);
 
     if (strlen(WIFI_SSID) > 0) {
@@ -417,6 +461,7 @@ void setup() {
 
 void loop() {
     static uint32_t last_render = 0;
+    static uint32_t last_motion = 0;
     motor_loop();
     update_battery();
 
@@ -462,6 +507,22 @@ void loop() {
             }
         }
         touch_was_down = tp.down;
+    }
+
+    if (millis() - last_motion >= 250) {
+        last_motion = millis();
+        uint8_t events = motion_poll();
+        if (events & MOTION_TILT) {
+            show_toast("TILT");
+            last_activity = millis();
+            last_render = 0;
+        }
+        if (events & MOTION_DOUBLE_TAP) {
+            show_toast("DOUBLE TAP");
+            last_activity = millis();
+            last_render = 0;
+        }
+        motion_tick(time(nullptr));
     }
 
     if (millis() - last_activity > kScreenTimeoutMs) {
